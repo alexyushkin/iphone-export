@@ -1,0 +1,19 @@
+# Exports hold personal calls, messages and voicemail: never commit them.
+iPhone Export - */
+*.html
+*.csv
+*.amr
+*.m4a
+*.mp3
+*.caf
+export_info.json
+attachments/
+voicemail/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Test output
+tests/_tmp/
