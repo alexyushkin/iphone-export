@@ -44,6 +44,11 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(by_number["5085550199"]["Direction"], "Missed")
         self.assertEqual(by_number["anna@example.com"]["Type"], "FaceTime Video")
         self.assertEqual(by_number["+15555550000"]["Type"], "WhatsApp")
+        self.assertEqual(by_number["+16175550101"]["Name source"], "contacts")
+        self.assertEqual(by_number["+16175550101"]["In contacts"], "yes")
+        self.assertEqual(by_number["+15555550000"]["Name source"], "caller ID")
+        self.assertEqual(by_number["+15555550000"]["In contacts"], "no")
+        self.assertEqual(by_number["+447700900123"]["Name source"], "")
 
     def test_messages(self):
         msgs = read_csv(os.path.join(self.out, "messages.csv"))
@@ -53,6 +58,9 @@ class ExportTest(unittest.TestCase):
         self.assertTrue(any(t.startswith("This is a long message") and len(t) > 200 for t in texts))
         self.assertEqual(sum(m["Kind"] == "reaction" for m in msgs), 1)
         self.assertIn("Family", {m["Conversation"] for m in msgs})
+        received = {m["Sender address"]: m["Sender in contacts"] for m in msgs if m["Direction"] == "Received"}
+        self.assertEqual(received["+16175550101"], "yes")
+        self.assertEqual(received["+19785550123"], "no")
 
     def test_voicemail(self):
         vms = read_csv(os.path.join(self.out, "voicemails.csv"))

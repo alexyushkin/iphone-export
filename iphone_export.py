@@ -268,6 +268,22 @@ class Names:
             return "Unknown"
         return self.contacts.get(phone_key(address), address)
 
+    def known(self, address):
+        """Is this number or email address in the phone's Contacts?"""
+        address = as_text(address)
+        return bool(address) and phone_key(address) in self.contacts
+
+
+SPAM_LABELS = {"scam likely", "potential spam", "spam risk", "suspected spam", "telemarketer",
+               "fraud risk", "nuisance likely", "spam"}
+
+
+def name_source(caller_id_name, in_contacts):
+    """Where a caller's name came from: the carrier's spam label, caller ID, or the phone's Contacts."""
+    if caller_id_name:
+        return "spam label" if caller_id_name.strip().lower() in SPAM_LABELS else "caller ID"
+    return "contacts" if in_contacts else ""
+
 
 # ----------------------------------------------------------------------------
 # Call history
@@ -310,6 +326,8 @@ def export_calls(db_path, name_of):
             "date": apple_time(date),
             "number": address,
             "name": as_text(cname) or name_of(address),
+            "name_source": name_source(as_text(cname), name_of.known(address)),
+            "in_contacts": name_of.known(address),
             "direction": direction,
             "type": kind,
             "duration": float(duration or 0),
@@ -398,6 +416,7 @@ def export_messages(db_path, name_of):
             "participants": ", ".join(members),
             "sender": sender,
             "sender_address": "" if from_me else sender_addr,
+            "sender_in_contacts": (not from_me) and name_of.known(sender_addr),
             "from_me": bool(from_me),
             "service": as_text(service) or "SMS",
             "kind": kind,
@@ -552,6 +571,7 @@ def export_voicemail(backup, db_path, name_of, out_dir):
             "files": files,
             "transcript": transcript,
             "confidence": confidence,
+            "in_contacts": name_of.known(number),
         })
     # Recordings that are in the backup but no longer listed in the database.
     # iOS 27 also keeps a second copy of each listed recording under another number,
@@ -579,7 +599,8 @@ def export_voicemail(backup, db_path, name_of, out_dir):
     for date, sender, callback, duration in gone:
         number = as_text(sender) or as_text(callback)
         result.append({"id": None, "date": unix_time(date), "number": number, "name": name_of(number),
-                       "duration": float(duration or 0), "deleted": True, "files": []})
+                       "duration": float(duration or 0), "deleted": True, "files": [],
+                       "in_contacts": name_of.known(number)})
     result.sort(key=lambda r: r["date"] or datetime.min, reverse=True)
     return result
 
@@ -635,6 +656,11 @@ def data_uri(path, mime):
         return f"data:{mime};base64," + base64.b64encode(f.read()).decode("ascii")
 
 
+def flag(value):
+    """True/False/None as 1/0/null for the page (None: the export didn't record it)."""
+    return None if value is None else (1 if value else 0)
+
+
 def report_data(device, calls, voicemails, conversations, out_dir):
     backup_date = device.get("date")
     if isinstance(backup_date, datetime):
@@ -642,8 +668,8 @@ def report_data(device, calls, voicemails, conversations, out_dir):
     data = {
         "title": f"{device.get('name', 'iPhone')} — iOS {device.get('ios', '?')}",
         "subtitle": f"Backup from {(backup_date or '?')[:16]} · exported {datetime.now():%Y-%m-%d %H:%M}",
-        "calls": [[fmt_dt(c["date"]), c["name"], c["number"], c["direction"], c["type"], int(c["duration"])]
-                  for c in calls],
+        "calls": [[fmt_dt(c["date"]), c["name"], c["number"], c["direction"], c["type"], int(c["duration"]),
+                   flag(c.get("in_contacts")), c.get("name_source", "")] for c in calls],
         "vms": [],
         "convs": [],
     }
@@ -656,7 +682,7 @@ def report_data(device, calls, voicemails, conversations, out_dir):
                 break
         data["vms"].append([fmt_dt(v["date"]), v["name"], v["number"], int(v["duration"]),
                             1 if v["deleted"] else 0, audio, name,
-                            v.get("transcript", ""), v.get("confidence")])
+                            v.get("transcript", ""), v.get("confidence"), flag(v.get("in_contacts"))])
     for msgs in sorted(conversations.values(), key=lambda m: m[-1]["date"] or datetime.min, reverse=True):
         rows = []
         for m in msgs:
@@ -672,7 +698,9 @@ def report_data(device, calls, voicemails, conversations, out_dir):
                     atts.append({"n": a["name"]})
             rows.append([fmt_dt(m["date"]), 1 if m["from_me"] else 0, m["sender"], m["service"],
                          m["kind"], m["text"], atts])
-        data["convs"].append({"n": msgs[0]["conversation"], "p": msgs[0]["participants"], "m": rows})
+        known = [m.get("sender_in_contacts") for m in msgs if not m["from_me"] and m.get("sender_in_contacts") is not None]
+        data["convs"].append({"n": msgs[0]["conversation"], "p": msgs[0]["participants"], "m": rows,
+                              "c": (1 if any(known) else 0) if known else None})
     return data
 
 
@@ -757,6 +785,8 @@ tr.sel td{background:#eaf3ff}
 .row.sel .b{outline:3px solid #ff9f0a}
 .meta{font-size:11px;color:#888;margin:0 6px 1px}
 .reaction .b{font-style:italic;opacity:.7;font-size:13px}
+.src{font-size:11px;font-weight:600;border-radius:5px;padding:0 5px;margin-left:5px;background:#eee;color:#555;white-space:nowrap}
+.src.ok{background:#d1f5dc;color:#0a6b2b} .src.spam{background:#ffe0e0;color:#a1001a}
 .tr{font-size:13px;line-height:1.4;margin-top:6px;max-width:640px;color:#333}
 .att{display:block;font-size:13px;margin-top:4px} .att img{max-width:240px;border-radius:10px;display:block}
 .me .att a{color:#fff}
@@ -775,7 +805,18 @@ REPORT_JS = r"""
 "use strict";
 var D = JSON.parse(document.getElementById("data").textContent);
 var sel = { calls: new Set(), vms: new Set(), msgs: new Set() };   // msgs: "conv:index"
-var state = { tab: null, conv: 0, q: "", callDir: "all", msgDir: "all" };
+var state = { tab: null, conv: 0, q: "", callDir: "all", msgDir: "all", who: "all" };
+function whoOk(f) { return state.who === "all" || (state.who === "yes" ? f === 1 : f === 0); }
+function whoChips(flags) {   // only when the export recorded Contacts
+  var y = 0, n = 0; flags.forEach(function (f) { if (f === 1) y++; else if (f === 0) n++; });
+  return y + n ? chips("who", state.who, [["all", "Anyone", flags.length], ["yes", "In Contacts", y], ["no", "Not in Contacts", n]]) : "";
+}
+function srcTag(inContacts, source) {
+  if (inContacts === 1) return "<span class='src ok' title='Saved in the phone\'s Contacts'>Contact</span>";
+  if (source === "spam label") return "<span class='src spam' title='Label from the carrier'>carrier label</span>";
+  if (source === "caller ID") return "<span class='src' title='Name sent by the carrier, not from Contacts'>caller ID</span>";
+  return "";
+}
 function callDir(c) { return c[3] === "Missed" ? "missed" : /^Outgoing/.test(c[3]) ? "out" : "in"; }
 function msgOk(m) { return state.msgDir === "all" || (state.msgDir === "out") === !!m[1]; }
 function chips(name, cur, opts) {   // a row of filter buttons: [value, label, count]
@@ -839,24 +880,27 @@ function renderCalls() {
   var n = { in: 0, out: 0, missed: 0 };
   D.calls.forEach(function (c) { n[callDir(c)]++; });
   tableView("calls", "<th>Date</th><th>Name</th><th>Number</th><th>Direction</th><th>Type</th><th>Duration</th>", D.calls,
-    function (c, q) { return "<td>" + fdate(c[0]) + "</td><td>" + hl(c[1], q) + "</td><td>" + hl(c[2], q) + "</td><td class='" + esc(c[3]) + "'>" +
+    function (c, q) { return "<td>" + fdate(c[0]) + "</td><td>" + hl(c[1], q) + srcTag(c[6], c[7]) + "</td><td>" + hl(c[2], q) + "</td><td class='" + esc(c[3]) + "'>" +
       esc(c[3]) + "</td><td>" + esc(c[4]) + "</td><td>" + fdur(c[5]) + "</td>"; }, "Filter by name or number…",
-    state.callDir === "all" ? null : function (c) { return callDir(c) === state.callDir; },
-    chips("calldir", state.callDir, [["all", "All", D.calls.length], ["in", "Incoming", n.in], ["out", "Outgoing", n.out], ["missed", "Missed", n.missed]]));
+    function (c) { return (state.callDir === "all" || callDir(c) === state.callDir) && whoOk(c[6]); },
+    chips("calldir", state.callDir, [["all", "All", D.calls.length], ["in", "Incoming", n.in], ["out", "Outgoing", n.out], ["missed", "Missed", n.missed]]) +
+    whoChips(D.calls.map(function (c) { return c[6]; })));
 }
 function renderVms() {
   tableView("vms", "<th>Date</th><th>From</th><th>Number</th><th>Length</th><th>Recording and transcript</th>", D.vms,
-    function (v, q) { return "<td>" + (fdate(v[0]) || "<span class='muted'>unknown</span>") + "</td><td>" + hl(v[1], q) + (v[4] ? " <span class='muted'>(deleted)</span>" : "") +
+    function (v, q) { return "<td>" + (fdate(v[0]) || "<span class='muted'>unknown</span>") + "</td><td>" + hl(v[1], q) + srcTag(v[9]) + (v[4] ? " <span class='muted'>(deleted)</span>" : "") +
       "</td><td>" + hl(v[2], q) + "</td><td>" + (v[3] ? fdur(v[3]) : "") + "</td><td>" +
       (v[5] ? "<audio controls preload='none' src='" + v[5] + "'></audio>" : "<span class='muted'>" + (v[4] ? "deleted — recording no longer exists" : "no audio") + "</span>") +
       (v[7] ? "<div class='tr'>" + hl(v[7], q) + "<span class='muted'> — transcribed by the iPhone" +
         (v[8] != null ? ", " + Math.round(v[8] * 100) + "% confidence" : "") + "</span></div>" : "") + "</td>"; },
     "Search names, numbers and what was said…",
-    state.hideDel ? function (v) { return !(v[4] && !v[5]); } : null,
-    goneCount ? "<label class='muted'><input type='checkbox' id='hidedel'" + (state.hideDel ? " checked" : "") + "> Hide deleted (" + goneCount + ")</label>" : "");
+    function (v) { return !(state.hideDel && v[4] && !v[5]) && whoOk(v[9]); },
+    whoChips(D.vms.map(function (v) { return v[9]; })) +
+    (goneCount ? "<label class='muted'><input type='checkbox' id='hidedel'" + (state.hideDel ? " checked" : "") + "> Hide deleted (" + goneCount + ")</label>" : ""));
 }
 
 function convMatches(c, q) {
+  if (!whoOk(c.c)) return false;
   var nameHit = !q || (c.n + " " + c.p).toLowerCase().indexOf(q) >= 0;
   for (var i = 0; i < c.m.length; i++) {
     if (msgOk(c.m[i]) && (nameHit || String(c.m[i][5]).toLowerCase().indexOf(q) >= 0)) return true;
@@ -874,11 +918,12 @@ function renderMsgs() {
   if (list.indexOf(state.conv) < 0 && list.length) state.conv = list[0];
   var h = "<div class='tools'><input class='f' id='q' placeholder='Search names and message text…' value='" + esc(state.q) + "'>" +
     "<span class='muted'>" + plural(list.length, "conversation") + "</span>" +
-    chips("msgdir", state.msgDir, [["all", "All", sent + got], ["in", "Received", got], ["out", "Sent", sent]]) + "</div><div class='msgs'><div class='clist'>";
+    chips("msgdir", state.msgDir, [["all", "All", sent + got], ["in", "Received", got], ["out", "Sent", sent]]) +
+    whoChips(D.convs.map(function (c) { return c.c; })) + "</div><div class='msgs'><div class='clist'>";
   list.forEach(function (ci) { var c = D.convs[ci], n = convSelCount(ci), idx = shownIdx(ci), last = c.m[idx[idx.length - 1]];
     h += "<div class='ci" + (ci === state.conv ? " open" : "") + "' data-conv='" + ci + "'>" +
       "<input type='checkbox' data-convall='" + ci + "' title='Select the whole conversation'" + (allShownSel(ci) ? " checked" : "") + ">" +
-      "<div class='t'><b>" + hl(c.n, q) + "</b><span>" + plural(idx.length, "message") + " · " + fdate(last && last[0]).slice(0, -7) +
+      "<div class='t'><b>" + hl(c.n, q) + (c.c === 1 ? srcTag(1) : "") + "</b><span>" + plural(idx.length, "message") + " · " + fdate(last && last[0]).slice(0, -7) +
       (n ? " · <b style='display:inline;color:#ff9f0a'>" + n + " selected</b>" : "") + "</span></div></div>"; });
   if (!list.length) h += "<div class='empty'>Nothing matches.</div>";
   h += "</div><div class='thread' id='thread'>" + (list.length ? threadHtml(state.conv, q) : "") + "</div></div>";
@@ -934,8 +979,13 @@ view.addEventListener("input", function (ev) {
 view.addEventListener("click", function (ev) {
   var t = ev.target;
   if (t.id === "hidedel") { state.hideDel = t.checked; render(); return; }
-  var chip = t.closest("button[data-calldir], button[data-msgdir]");
-  if (chip) { if (chip.dataset.calldir) state.callDir = chip.dataset.calldir; else state.msgDir = chip.dataset.msgdir; render(); return; }
+  var chip = t.closest("button[data-calldir], button[data-msgdir], button[data-who]");
+  if (chip) {
+    if (chip.dataset.calldir) state.callDir = chip.dataset.calldir;
+    else if (chip.dataset.msgdir) state.msgDir = chip.dataset.msgdir;
+    else state.who = chip.dataset.who;
+    render(); return;
+  }
   if (t.matches("input[data-k]")) {
     var set = sel[t.dataset.k], id = t.dataset.k === "msgs" ? t.dataset.i : +t.dataset.i;
     if (t.checked) set.add(id); else set.delete(id);
@@ -1014,10 +1064,12 @@ def finish_voicemail(voicemails, out_dir, convert):
             print("  ! No ffmpeg found, so recordings stay in AMR format, which browsers can't play.\n"
                   "    Run 'python -m pip install imageio-ffmpeg' and export again.")
     write_csv(os.path.join(out_dir, "voicemails.csv"),
-              ["Date", "Name", "Number", "Duration (s)", "Deleted", "Audio files", "Transcript", "Transcript confidence"],
+              ["Date", "Name", "Number", "Duration (s)", "Deleted", "Audio files", "Transcript", "Transcript confidence",
+               "In contacts"],
               [[fmt_dt(v["date"]), v["name"], v["number"], int(v["duration"]), "yes" if v["deleted"] else "",
                 "; ".join(os.path.basename(f) for f in v["files"]), v.get("transcript", ""),
-                "" if v.get("confidence") is None else f"{v['confidence']:.0%}"]
+                "" if v.get("confidence") is None else f"{v['confidence']:.0%}",
+                {True: "yes", False: "no"}.get(v.get("in_contacts"), "")]
                for v in voicemails])
     playable = sum(1 for v in voicemails
                    if any(os.path.splitext(f)[1].lower() in BROWSER_PLAYABLE for f in v["files"]))
@@ -1054,7 +1106,9 @@ def load_export(folder):
         info.setdefault("name", m.group(1) if m else "iPhone")
 
     calls = [{"date": when(r["Date"]), "name": r["Name"], "number": r["Number"], "direction": r["Direction"],
-              "type": r["Type"], "duration": float(r["Duration (s)"] or 0)} for r in rows("calls.csv")]
+              "type": r["Type"], "duration": float(r["Duration (s)"] or 0),
+              "in_contacts": {"yes": True, "no": False}.get(r.get("In contacts", "")),
+              "name_source": r.get("Name source", "")} for r in rows("calls.csv")]
 
     conversations = defaultdict(list)
     for r in rows("messages.csv"):
@@ -1066,7 +1120,8 @@ def load_export(folder):
         conversations[(r["Conversation"], r["Participants"])].append({
             "date": when(r["Date"]), "conversation": r["Conversation"], "participants": r["Participants"],
             "sender": r["Sender"], "from_me": r["Direction"] == "Sent", "service": r["Service"],
-            "kind": r["Kind"], "text": r["Text"], "attachments": atts})
+            "kind": r["Kind"], "text": r["Text"], "attachments": atts,
+            "sender_in_contacts": {"yes": True, "no": False}.get(r.get("Sender in contacts", ""))})
 
     vm_dir = os.path.join(folder, "voicemail")
     voicemails = []
@@ -1076,6 +1131,7 @@ def load_export(folder):
                            "duration": float(r["Duration (s)"] or 0), "deleted": r["Deleted"] == "yes",
                            "files": [f for f in files if os.path.exists(f)],
                            "transcript": r.get("Transcript", ""),
+                           "in_contacts": {"yes": True, "no": False}.get(r.get("In contacts", "")),
                            "confidence": float(r["Transcript confidence"].rstrip("%")) / 100
                            if r.get("Transcript confidence") else None})
         v = voicemails[-1]
@@ -1163,9 +1219,11 @@ def main():
                   "'Encrypt local backup' in Apple Devices and back up again.")
         calls = export_calls(calls_db, name_of)
         write_csv(os.path.join(out_dir, "calls.csv"),
-                  ["Date", "Name", "Number", "Direction", "Type", "Duration (s)", "Duration", "Country", "Location"],
+                  ["Date", "Name", "Number", "Direction", "Type", "Duration (s)", "Duration", "Country", "Location",
+                   "Name source", "In contacts"],
                   [[fmt_dt(c["date"]), c["name"], c["number"], c["direction"], c["type"], int(c["duration"]),
-                    fmt_duration(c["duration"]), c["country"], c["location"]] for c in calls])
+                    fmt_duration(c["duration"]), c["country"], c["location"], c["name_source"],
+                    "yes" if c["in_contacts"] else "no"] for c in calls])
         print(f"  {len(calls)} calls")
 
         print("Reading messages...")
@@ -1177,10 +1235,11 @@ def main():
             print(f"  {copied} attachments copied, {missing} not present in backup")
         write_csv(os.path.join(out_dir, "messages.csv"),
                   ["Date", "Conversation", "Participants", "Sender", "Sender address", "Direction",
-                   "Service", "Kind", "Text", "Attachments", "Read at"],
+                   "Service", "Kind", "Text", "Attachments", "Read at", "Sender in contacts"],
                   [[fmt_dt(m["date"]), m["conversation"], m["participants"], m["sender"], m["sender_address"],
                     "Sent" if m["from_me"] else "Received", m["service"], m["kind"], m["text"],
-                    "; ".join(a.get("local") or a["name"] for a in m["attachments"]), fmt_dt(m["read"])]
+                    "; ".join(a.get("local") or a["name"] for a in m["attachments"]), fmt_dt(m["read"]),
+                    "" if m["from_me"] else ("yes" if m["sender_in_contacts"] else "no")]
                    for m in messages])
         print(f"  {len(messages)} messages in {len(conversations)} conversations")
 

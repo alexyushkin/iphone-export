@@ -77,9 +77,9 @@ password, and writes everything to a new folder named `iPhone Export - <phone na
 | File | Contents |
 |---|---|
 | `report.html` | **Everything in one file**: calls, voicemail you can play, and every conversation as a chat view |
-| `calls.csv` | Every call: date, name, number, incoming/outgoing/missed, type, duration |
-| `messages.csv` | Every message: date, conversation, sender, service, text, attachments |
-| `voicemails.csv` | Every voicemail: date, caller, length, deleted or not, audio file names, transcript |
+| `calls.csv` | Every call: date, name, number, incoming/outgoing/missed, type, duration, whether the number is in your Contacts, and where the name came from (Contacts, caller ID or a carrier spam label) |
+| `messages.csv` | Every message: date, conversation, sender, service, text, attachments, whether the sender is in your Contacts |
+| `voicemails.csv` | Every voicemail: date, caller, length, deleted or not, audio file names, transcript, whether the caller is in your Contacts |
 | `voicemail/` | The recordings: the phone's original files, `.mp3` copies and the phone's `.transcript` files |
 | `attachments/` | Message photos and files, sorted by conversation (with `--attachments`) |
 | `export_info.json` | Which phone and backup the export came from |
@@ -87,6 +87,8 @@ password, and writes everything to a new folder named `iPhone Export - <phone na
 In the report you can:
 
 - Filter **calls** by **Incoming**, **Outgoing** or **Missed**, and search by name or number.
+- Filter calls, voicemails and conversations by **In Contacts** or **Not in Contacts**. Each name is tagged
+  **Contact**, **caller ID** (a name sent by the carrier) or **carrier label** (such as "Scam Likely").
 - Filter **messages** by **Received** or **Sent**, and search names and message text.
 - Play every **voicemail** right in the page, read its transcript, search by what the caller said,
   and hide or show deleted ones.
