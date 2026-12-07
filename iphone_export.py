@@ -66,12 +66,15 @@ def read_plist(path):
 def describe_backup(path):
     info = read_plist(os.path.join(path, "Info.plist"))
     manifest = read_plist(os.path.join(path, "Manifest.plist"))
+    date = info.get("Last Backup Date")
+    if isinstance(date, datetime) and date.tzinfo is None:
+        date = date.replace(tzinfo=timezone.utc)   # plist dates are UTC; show them in local time later
     return {
         "path": path,
         "name": info.get("Device Name") or info.get("Display Name") or os.path.basename(path),
         "product": info.get("Product Type", "?"),
         "ios": info.get("Product Version", "?"),
-        "date": info.get("Last Backup Date"),
+        "date": date,
         "encrypted": bool(manifest.get("IsEncrypted", False)),
     }
 
