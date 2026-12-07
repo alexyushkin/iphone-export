@@ -13,6 +13,7 @@ import sys
 from datetime import datetime, timezone
 
 APPLE_EPOCH = 978307200
+TRANSCRIPT = "Hi, it's Anna. Call me back about Friday dinner when you can."
 
 
 def at(y, mo, d, h, mi):
@@ -156,6 +157,16 @@ def build(root):
         a = os.path.join(tmp, f"{n}{ext}")
         tone(a, freq)
         add("HomeDomain", f"Library/Voicemail/{n}{ext}", a)
+    # Transcript iOS made on the phone for voicemail 1 (an NSKeyedArchiver plist)
+    t = os.path.join(tmp, "1.transcript")
+    with open(t, "wb") as f:
+        plistlib.dump({"$version": 100000, "$archiver": "NSKeyedArchiver", "$top": {"root": plistlib.UID(1)},
+                       "$objects": ["$null",
+                                    {"$class": plistlib.UID(2), "transcriptionString": plistlib.UID(3),
+                                     "confidence": 0.89, "segments": plistlib.UID(0), "confidenceRating": 3},
+                                    {"$classname": "VMVoicemailTranscript", "$classes": ["VMVoicemailTranscript", "NSObject"]},
+                                    TRANSCRIPT]}, f, fmt=plistlib.FMT_BINARY)
+    add("HomeDomain", "Library/Voicemail/1.transcript", t)
     # iOS 27 keeps a second copy of each recording in an account folder, under another number
     add("HomeDomain", "Library/Voicemail/A-TEST/50.amr", os.path.join(tmp, "1.amr"))
 

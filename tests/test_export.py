@@ -59,6 +59,9 @@ class ExportTest(unittest.TestCase):
         files = os.listdir(os.path.join(self.out, "voicemail"))
         self.assertFalse(any(f.startswith("unlisted_50") for f in files), "duplicate copy should be skipped")
         self.assertTrue(any(f.startswith("unlisted_7") for f in files), "unique unlisted recording is kept")
+        anna = [v for v in vms if v["Date"].startswith("2026-11-30")][0]
+        self.assertEqual(anna["Transcript"], make_fake_backup.TRANSCRIPT)
+        self.assertEqual(anna["Transcript confidence"], "89%")
         record_only = [v for v in vms if v["Date"].startswith("2023-11-14")]
         self.assertEqual(len(record_only), 1)
         self.assertEqual(record_only[0]["Deleted"], "yes")
@@ -81,6 +84,7 @@ class ExportTest(unittest.TestCase):
         # Message text containing HTML must not break out of the data block
         self.assertNotIn("<b>tomorrow</b>", blob)
         self.assertTrue(any(v[5].startswith("data:audio/") for v in data["vms"]))
+        self.assertIn(make_fake_backup.TRANSCRIPT, [v[7] for v in data["vms"]])
 
     def test_rebuild(self):
         os.remove(os.path.join(self.out, "report.html"))

@@ -440,6 +440,52 @@ def copy_attachments(backup, messages, out_dir):
 # Voicemail
 # ----------------------------------------------------------------------------
 
+def unarchive(path):
+    """Decode an NSKeyedArchiver plist (how iOS saves voicemail transcripts) into plain Python data."""
+    with open(path, "rb") as f:
+        pl = plistlib.load(f)
+    if not isinstance(pl, dict) or "$objects" not in pl:
+        return pl
+    objs = pl["$objects"]
+
+    def res(x, depth=0):
+        if depth > 60:
+            return None
+        if isinstance(x, plistlib.UID):
+            x = objs[x.data]
+        if isinstance(x, dict):
+            cls = None
+            if isinstance(x.get("$class"), plistlib.UID):
+                cls = objs[x["$class"].data].get("$classname")
+            if "NS.keys" in x and "NS.objects" in x:
+                return {str(res(k, depth + 1)): res(v, depth + 1) for k, v in zip(x["NS.keys"], x["NS.objects"])}
+            if "NS.objects" in x:
+                return [res(v, depth + 1) for v in x["NS.objects"]]
+            if "NS.string" in x:
+                return res(x["NS.string"], depth + 1)
+            if "NS.bytes" in x:
+                return x["NS.bytes"]
+            out = {k: res(v, depth + 1) for k, v in x.items() if k != "$class"}
+            if cls:
+                out["$class"] = cls
+            return out
+        if isinstance(x, list):
+            return [res(v, depth + 1) for v in x]
+        return None if x == "$null" else x
+
+    return {k: res(v) for k, v in pl.get("$top", {}).items()}
+
+
+def read_transcript(path):
+    """Text and confidence (0-1) of a voicemail transcript that iOS made on the phone."""
+    root = unarchive(path).get("root") or {}
+    text = root.get("transcriptionString") or ""
+    if not isinstance(text, str):
+        text = ""
+    conf = root.get("confidence")
+    return text.strip(), (round(float(conf), 2) if isinstance(conf, (int, float)) else None)
+
+
 def export_voicemail(backup, db_path, name_of, out_dir):
     if not db_path:
         return []
@@ -468,10 +514,13 @@ def export_voicemail(backup, db_path, name_of, out_dir):
 
     # All audio files in the backup's voicemail folder, keyed by the number in their name.
     audio = defaultdict(list)
+    sidecars = defaultdict(list)   # <id>.transcript / <id>.summary, written by iOS on the phone
     for fid, dom, rel in backup.find("%", "Library/Voicemail/%"):
         stem, ext = os.path.splitext(os.path.basename(rel))
         if ext.lower() in AUDIO_EXTS and stem.isdigit():
             audio[int(stem)].append((fid, dom, rel, ext.lower()))
+        elif ext.lower() == ".transcript" and stem.isdigit() and rel.count("/") == 2:
+            sidecars[int(stem)].append((fid, dom, rel, ext.lower()))
 
     os.makedirs(out_dir, exist_ok=True)
     result = []
@@ -485,6 +534,14 @@ def export_voicemail(backup, db_path, name_of, out_dir):
             dest = os.path.join(out_dir, base + ext)
             backup.extract(fid, dom, rel, dest)
             files.append(dest)
+        transcript, confidence = "", None
+        for fid, dom, rel, ext in sidecars.get(rowid, []):
+            dest = os.path.join(out_dir, base + ext)
+            try:
+                backup.extract(fid, dom, rel, dest)
+                transcript, confidence = read_transcript(dest)
+            except Exception as ex:
+                print(f"  ! Could not read {os.path.basename(rel)}: {ex}")
         result.append({
             "id": rowid,
             "date": when,
@@ -493,6 +550,8 @@ def export_voicemail(backup, db_path, name_of, out_dir):
             "duration": float(duration or 0),
             "deleted": bool(trashed),
             "files": files,
+            "transcript": transcript,
+            "confidence": confidence,
         })
     # Recordings that are in the backup but no longer listed in the database.
     # iOS 27 also keeps a second copy of each listed recording under another number,
@@ -596,7 +655,8 @@ def report_data(device, calls, voicemails, conversations, out_dir):
                 audio, name = data_uri(f, AUDIO_MIME[ext]), os.path.basename(f)
                 break
         data["vms"].append([fmt_dt(v["date"]), v["name"], v["number"], int(v["duration"]),
-                            1 if v["deleted"] else 0, audio, name])
+                            1 if v["deleted"] else 0, audio, name,
+                            v.get("transcript", ""), v.get("confidence")])
     for msgs in sorted(conversations.values(), key=lambda m: m[-1]["date"] or datetime.min, reverse=True):
         rows = []
         for m in msgs:
@@ -697,6 +757,7 @@ tr.sel td{background:#eaf3ff}
 .row.sel .b{outline:3px solid #ff9f0a}
 .meta{font-size:11px;color:#888;margin:0 6px 1px}
 .reaction .b{font-style:italic;opacity:.7;font-size:13px}
+.tr{font-size:13px;line-height:1.4;margin-top:6px;max-width:640px;color:#333}
 .att{display:block;font-size:13px;margin-top:4px} .att img{max-width:240px;border-radius:10px;display:block}
 .me .att a{color:#fff}
 mark{background:#ffd60a;color:#000;border-radius:3px}
@@ -762,7 +823,7 @@ nav.addEventListener("click", function (ev) { var b = ev.target.closest("button"
 
 function tableView(kind, head, rows, rowHtml, placeholder, keep, extra) {
   var q = state.q, shown = [];
-  rows.forEach(function (r, i) { if ((!keep || keep(r)) && (!q || r.slice(0, 5).join(" ").toLowerCase().indexOf(q) >= 0)) shown.push(i); });
+  rows.forEach(function (r, i) { if ((!keep || keep(r)) && (!q || r.filter(function (x) { return typeof x === "string" && x.slice(0, 5) !== "data:"; }).join(" ").toLowerCase().indexOf(q) >= 0)) shown.push(i); });
   var allOn = shown.length && shown.every(function (i) { return sel[kind].has(i); });
   var h = "<div class='tools'><input class='f' id='q' placeholder='" + placeholder + "' value='" + esc(state.q) + "'>" +
     "<span class='muted'>" + shown.length + " shown</span>" + (extra || "") + "</div>" +
@@ -784,11 +845,13 @@ function renderCalls() {
     chips("calldir", state.callDir, [["all", "All", D.calls.length], ["in", "Incoming", n.in], ["out", "Outgoing", n.out], ["missed", "Missed", n.missed]]));
 }
 function renderVms() {
-  tableView("vms", "<th>Date</th><th>From</th><th>Number</th><th>Length</th><th>Recording</th>", D.vms,
+  tableView("vms", "<th>Date</th><th>From</th><th>Number</th><th>Length</th><th>Recording and transcript</th>", D.vms,
     function (v, q) { return "<td>" + (fdate(v[0]) || "<span class='muted'>unknown</span>") + "</td><td>" + hl(v[1], q) + (v[4] ? " <span class='muted'>(deleted)</span>" : "") +
       "</td><td>" + hl(v[2], q) + "</td><td>" + (v[3] ? fdur(v[3]) : "") + "</td><td>" +
-      (v[5] ? "<audio controls preload='none' src='" + v[5] + "'></audio>" : "<span class='muted'>" + (v[4] ? "deleted — recording no longer exists" : "no audio") + "</span>") + "</td>"; },
-    "Filter by name or number…",
+      (v[5] ? "<audio controls preload='none' src='" + v[5] + "'></audio>" : "<span class='muted'>" + (v[4] ? "deleted — recording no longer exists" : "no audio") + "</span>") +
+      (v[7] ? "<div class='tr'>" + hl(v[7], q) + "<span class='muted'> — transcribed by the iPhone" +
+        (v[8] != null ? ", " + Math.round(v[8] * 100) + "% confidence" : "") + "</span></div>" : "") + "</td>"; },
+    "Search names, numbers and what was said…",
     state.hideDel ? function (v) { return !(v[4] && !v[5]); } : null,
     goneCount ? "<label class='muted'><input type='checkbox' id='hidedel'" + (state.hideDel ? " checked" : "") + "> Hide deleted (" + goneCount + ")</label>" : "");
 }
@@ -951,9 +1014,11 @@ def finish_voicemail(voicemails, out_dir, convert):
             print("  ! No ffmpeg found, so recordings stay in AMR format, which browsers can't play.\n"
                   "    Run 'python -m pip install imageio-ffmpeg' and export again.")
     write_csv(os.path.join(out_dir, "voicemails.csv"),
-              ["Date", "Name", "Number", "Duration (s)", "Deleted", "Audio files"],
+              ["Date", "Name", "Number", "Duration (s)", "Deleted", "Audio files", "Transcript", "Transcript confidence"],
               [[fmt_dt(v["date"]), v["name"], v["number"], int(v["duration"]), "yes" if v["deleted"] else "",
-                "; ".join(os.path.basename(f) for f in v["files"])] for v in voicemails])
+                "; ".join(os.path.basename(f) for f in v["files"]), v.get("transcript", ""),
+                "" if v.get("confidence") is None else f"{v['confidence']:.0%}"]
+               for v in voicemails])
     playable = sum(1 for v in voicemails
                    if any(os.path.splitext(f)[1].lower() in BROWSER_PLAYABLE for f in v["files"]))
     gone = sum(1 for v in voicemails if v["deleted"] and not v["files"])
@@ -1009,7 +1074,17 @@ def load_export(folder):
         files = [os.path.join(vm_dir, n) for n in filter(None, (x.strip() for x in r["Audio files"].split(";")))]
         voicemails.append({"date": when(r["Date"]), "name": r["Name"], "number": r["Number"],
                            "duration": float(r["Duration (s)"] or 0), "deleted": r["Deleted"] == "yes",
-                           "files": [f for f in files if os.path.exists(f)]})
+                           "files": [f for f in files if os.path.exists(f)],
+                           "transcript": r.get("Transcript", ""),
+                           "confidence": float(r["Transcript confidence"].rstrip("%")) / 100
+                           if r.get("Transcript confidence") else None})
+        v = voicemails[-1]
+        side = os.path.splitext(v["files"][0])[0] + ".transcript" if v["files"] else ""
+        if side and os.path.exists(side):  # the saved transcript file is the source of truth
+            try:
+                v["transcript"], v["confidence"] = read_transcript(side)
+            except Exception:
+                pass
     return info, calls, voicemails, conversations
 
 

@@ -6,7 +6,8 @@ A free, open-source tool that gets these off your iPhone and onto your computer:
 
 - **Call history:** phone, FaceTime and app calls (such as WhatsApp), with names from your contacts.
 - **Text messages:** SMS, iMessage and RCS, including group chats, with optional photos and files.
-- **Voicemail:** the recordings, converted to MP3, plus who called, when, and for how long.
+- **Voicemail:** the recordings, converted to MP3, plus who called, when, and for how long,
+  and the text transcript the iPhone made of each message (no AI service involved: iOS writes it on the phone).
   Voicemails you deleted for good are listed too (date, caller and length), though the audio is gone.
 
 You get one HTML report you can browse, search and filter, plus CSV files for Excel.
@@ -36,7 +37,7 @@ and never connects to Apple or any other service. No account, no fees, no limits
 
 **Mac:** do the same in **Finder**: select the iPhone in the sidebar, tick **Encrypt local backup**, then **Back Up Now**.
 
-**Voicemail** recordings only exist on the phone if your carrier supports **Visual Voicemail**,
+**Voicemail** recordings and transcripts only exist on the phone if your carrier supports **Visual Voicemail**,
 the voicemail list in the Phone app. Voicemail you can only reach by dialling in stays with the carrier.
 
 ### iPhone not showing up?
@@ -78,8 +79,8 @@ password, and writes everything to a new folder named `iPhone Export - <phone na
 | `report.html` | **Everything in one file**: calls, voicemail you can play, and every conversation as a chat view |
 | `calls.csv` | Every call: date, name, number, incoming/outgoing/missed, type, duration |
 | `messages.csv` | Every message: date, conversation, sender, service, text, attachments |
-| `voicemails.csv` | Every voicemail: date, caller, length, deleted or not, audio file names |
-| `voicemail/` | The recordings: the phone's original files plus `.mp3` copies |
+| `voicemails.csv` | Every voicemail: date, caller, length, deleted or not, audio file names, transcript |
+| `voicemail/` | The recordings: the phone's original files, `.mp3` copies and the phone's `.transcript` files |
 | `attachments/` | Message photos and files, sorted by conversation (with `--attachments`) |
 | `export_info.json` | Which phone and backup the export came from |
 
@@ -87,7 +88,8 @@ In the report you can:
 
 - Filter **calls** by **Incoming**, **Outgoing** or **Missed**, and search by name or number.
 - Filter **messages** by **Received** or **Sent**, and search names and message text.
-- Play every **voicemail** right in the page, and hide or show deleted ones.
+- Play every **voicemail** right in the page, read its transcript, search by what the caller said,
+  and hide or show deleted ones.
 
 ## Sending part of it to someone
 
