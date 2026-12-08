@@ -612,6 +612,33 @@ def export_voicemail(backup, db_path, name_of, out_dir):
 # Voicemail audio: make MP3 copies that every browser and phone can play
 # ----------------------------------------------------------------------------
 
+def export_blocked(backup, work):
+    """The numbers and emails blocked on the phone (Settings > Apps > Phone > Blocked Contacts), in the
+    order they were blocked, and when the list last changed. The phone keeps no date per number, but the
+    order, together with the dates the blocked numbers called, shows roughly when each was blocked.
+    Returns ([], None) if the backup has no block list."""
+    rows = backup.find("HomeDomain", "Library/Preferences/com.apple.cmfsyncagent.plist")
+    if not rows:
+        return [], None
+    out = os.path.join(work, "cmfsyncagent.plist")
+    backup.extract(rows[0][0], rows[0][1], rows[0][2], out)
+    store = read_plist(out).get("__kCMFBlockListStoreTopLevelKey", {})
+    changed = store.get("__kCMFBlockListStoreRevisionTimestampKey")
+    if isinstance(changed, datetime):
+        changed = fmt_dt((changed if changed.tzinfo else changed.replace(tzinfo=timezone.utc)).astimezone())
+    blocked = []
+    for item in store.get("__kCMFBlockListStoreArrayKey", []):
+        if not isinstance(item, dict):
+            continue
+        number = item.get("__kCMFItemPhoneNumberUnformattedKey")
+        email = item.get("__kCMFItemEmailUnformattedKey")
+        if number:
+            blocked.append({"address": number, "kind": "phone", "country": item.get("__kCMFItemPhoneNumberCountryCodeKey", "")})
+        elif email:
+            blocked.append({"address": email, "kind": "email", "country": ""})
+    return blocked, changed if isinstance(changed, str) else None
+
+
 def find_ffmpeg():
     """ffmpeg on PATH, else the copy bundled with the imageio-ffmpeg package."""
     exe = shutil.which("ffmpeg")
@@ -1250,6 +1277,16 @@ def main():
         vm_db = extract_db(backup, "HomeDomain", "Library/Voicemail/voicemail.db", work)
         voicemails = export_voicemail(backup, vm_db, name_of, os.path.join(out_dir, "voicemail"))
         finish_voicemail(voicemails, out_dir, convert=not args.no_mp3)
+
+        print("Reading blocked numbers...")
+        blocked, changed = export_blocked(backup, work)
+        write_csv(os.path.join(out_dir, "blocked.csv"), ["Order", "Number or email", "Kind", "Country"],
+                  [[i + 1, b["address"], b["kind"], b["country"]] for i, b in enumerate(blocked)])
+        print(f"  {len(blocked)} blocked numbers / emails" + (f" (list last changed {changed})" if changed else ""))
+        if changed:
+            info["blocked_list_changed"] = changed
+            with open(os.path.join(out_dir, "export_info.json"), "w", encoding="utf-8") as f:
+                json.dump(info, f, ensure_ascii=False, indent=1)
 
     path = write_report(out_dir, info, calls, voicemails, conversations)
     print(f"\nDone. Open this file to browse everything:\n  {path}")

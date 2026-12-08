@@ -80,6 +80,13 @@ class ExportTest(unittest.TestCase):
             self.skipTest("imageio-ffmpeg not installed: MP3 conversion not tested")
         self.assertTrue(any(f.endswith(".mp3") for f in files))
 
+    def test_blocked(self):
+        rows = read_csv(os.path.join(self.out, "blocked.csv"))
+        self.assertEqual([(r["Order"], r["Number or email"], r["Kind"]) for r in rows],
+                         [("1", "+16175559999", "phone"), ("2", "spam@example.com", "email")])
+        with open(os.path.join(self.out, "export_info.json"), encoding="utf-8") as f:
+            self.assertTrue(json.load(f)["blocked_list_changed"].startswith("2026-12-0"))
+
     def test_report_is_one_file(self):
         with open(os.path.join(self.out, "report.html"), encoding="utf-8") as f:
             page = f.read()

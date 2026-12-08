@@ -169,6 +169,18 @@ def build(root):
     add("HomeDomain", "Library/Voicemail/1.transcript", t)
     # iOS 27 keeps a second copy of each recording in an account folder, under another number
     add("HomeDomain", "Library/Voicemail/A-TEST/50.amr", os.path.join(tmp, "1.amr"))
+    # The block list (Settings > Phone > Blocked Contacts), in the order the numbers were blocked
+    b = os.path.join(tmp, "com.apple.cmfsyncagent.plist")
+    with open(b, "wb") as f:
+        plistlib.dump({"__kCMFBlockListStoreTopLevelKey": {
+            "__kCMFBlockListStoreArrayKey": [
+                {"__kCMFItemPhoneNumberCountryCodeKey": "us", "__kCMFItemPhoneNumberUnformattedKey": "+16175559999",
+                 "__kCMFItemTypeKey": 0, "__kCMFItemVersionKey": 1},
+                {"__kCMFItemEmailUnformattedKey": "spam@example.com", "__kCMFItemTypeKey": 1, "__kCMFItemVersionKey": 1}],
+            "__kCMFBlockListStoreRevisionKey": 2, "__kCMFBlockListStoreVersionKey": 1,
+            "__kCMFBlockListStoreRevisionTimestampKey": datetime(2026, 12, 3, 16, 0),
+            "__kCMFBlockListStoreTypeKey": "CMFBlockListStore"}}, f, fmt=plistlib.FMT_BINARY)
+    add("HomeDomain", "Library/Preferences/com.apple.cmfsyncagent.plist", b)
 
     manifest.commit()
     manifest.close()

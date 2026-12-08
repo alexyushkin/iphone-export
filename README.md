@@ -80,6 +80,7 @@ password, and writes everything to a new folder named `iPhone Export - <phone na
 | `calls.csv` | Every call: date, name, number, incoming/outgoing/missed, type, duration, whether the number is in your Contacts, and where the name came from (Contacts, caller ID or a carrier spam label) |
 | `messages.csv` | Every message: date, conversation, sender, service, text, attachments, whether the sender is in your Contacts |
 | `voicemails.csv` | Every voicemail: date, caller, length, deleted or not, audio file names, transcript, whether the caller is in your Contacts |
+| `blocked.csv` | The numbers and emails you blocked on the phone, in the order you blocked them (the phone keeps no date per number; `export_info.json` has when the list last changed) |
 | `voicemail/` | The recordings: the phone's original files, `.mp3` copies and the phone's `.transcript` files |
 | `attachments/` | Message photos and files, sorted by conversation (with `--attachments`) |
 | `export_info.json` | Which phone and backup the export came from |
